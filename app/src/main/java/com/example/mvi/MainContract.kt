@@ -14,6 +14,7 @@ class MainContract {
         object IncrementCount : Intent()
         object DecrementCount : Intent()
         object FetchUserProfile : Intent()
+        object FetchDragonBallProfile : Intent()
     }
 
     sealed class Effect {

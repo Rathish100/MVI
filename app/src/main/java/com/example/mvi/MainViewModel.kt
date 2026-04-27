@@ -16,15 +16,57 @@ class MainViewModel : BaseViewModel<MainContract.State, MainContract.Intent, Mai
             is MainContract.Intent.IncrementCount -> incrementCount()
             is MainContract.Intent.DecrementCount -> decrementCount()
             is MainContract.Intent.FetchUserProfile -> fetchUserProfile()
+            is MainContract.Intent.FetchDragonBallProfile -> fetchDragonBallZProfile()
         }
     }
 
     private fun fetchUserProfile() {
         viewModelScope.launch {
             val request = ApiRequest(
+                serviceName = "Dog",
                 endpoint = "breeds?page%5Bnumber%5D=1&page%5Bsize%5D=1",
                 method = HttpMethod.GET,
+
             )
+
+            ApiLibrary.getInstance()
+                .call(request)
+                .collect { result ->
+                    when (result) {
+                        is ApiResponse.Loading -> {
+                            updateState { it.copy(isLoading = true, apiResponse = "Loading...") }
+                        }
+                        is ApiResponse.Success -> {
+                            updateState {
+                                it.copy(
+                                    isLoading = false,
+                                    apiResponse = "Success: ${result.data}"
+                                )
+                            }
+                            sendEffect(MainContract.Effect.ShowToast("Profile Loaded Successfully"))
+                        }
+                        is ApiResponse.Error -> {
+                            updateState {
+                                it.copy(
+                                    isLoading = false,
+                                    apiResponse = "Error: ${result.message}"
+                                )
+                            }
+                            sendEffect(MainContract.Effect.ShowToast("Failed to load profile"))
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun fetchDragonBallZProfile() {
+        viewModelScope.launch {
+            val request = ApiRequest(
+                serviceName = "DragonBallZ",
+                endpoint = "characters",
+                method = HttpMethod.GET,
+
+                )
 
             ApiLibrary.getInstance()
                 .call(request)

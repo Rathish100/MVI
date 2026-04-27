@@ -97,6 +97,23 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
                 }
             }
 
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Button(
+                onClick = { viewModel.handleIntent(MainContract.Intent.FetchDragonBallProfile) },
+                enabled = !state.isLoading
+            ) {
+                if (state.isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.width(20.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text("Fetch Dragon Character")
+                }
+            }
+
             state.apiResponse?.let { response ->
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
