@@ -1,0 +1,221 @@
+package com.example.myapplication;
+
+import android.Manifest;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Log;
+import android.widget.Button;
+import android.widget.RemoteViews;
+import android.widget.Toast;
+
+import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+
+import coil.ComponentRegistry;
+import coil.ImageLoader;
+import coil.decode.SvgDecoder;
+import coil.request.ErrorResult;
+import coil.request.ImageRequest;
+import coil.target.Target;
+
+public class MainActivity extends AppCompatActivity {
+
+    private static final String TAG = "MainActivity";
+    private static final String CHANNEL_ID = "image_download_channel";
+    
+    // Using a reliable PNG for testing the notification flow first
+    private static final String IMAGE_URL = "https://upload.wikimedia.org/wikipedia/commons/4/4f/SVG_Logo.svg";
+    // Alternative SVG URL: "https://upload.wikimedia.org/wikipedia/commons/4/4f/SVG_Logo.svg"
+
+    private final ActivityResultLauncher<String> requestPermissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), isGranted -> {
+                if (isGranted) {
+                    processNotificationFlow();
+                } else {
+                    Toast.makeText(this, "Permission denied", Toast.LENGTH_SHORT).show();
+                }
+            });
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        EdgeToEdge.enable(this);
+        setContentView(R.layout.activity_main);
+        
+        createNotificationChannel();
+
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main), (v, insets) -> {
+            Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
+            return insets;
+        });
+
+        Button btnDownload = findViewById(R.id.btnDownload);
+        btnDownload.setText(R.string.simulate_notification);
+        btnDownload.setOnClickListener(v -> checkPermissionAndStart());
+    }
+
+    private void checkPermissionAndStart() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED) {
+                processNotificationFlow();
+            } else {
+                requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+            }
+        } else {
+            processNotificationFlow();
+        }
+    }
+
+    private void processNotificationFlow() {
+        Toast.makeText(this, "Downloading image...", Toast.LENGTH_SHORT).show();
+        
+        ImageLoader imageLoader = new ImageLoader.Builder(this)
+                .components(new ComponentRegistry.Builder()
+                        .add(new SvgDecoder.Factory())
+                        .build())
+                .build();
+
+        ImageRequest request = new ImageRequest.Builder(this)
+                .data(IMAGE_URL)
+                .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Mobile Safari/537.36")
+                .listener(new ImageRequest.Listener() {
+                    @Override
+                    public void onError(@NonNull ImageRequest request, @NonNull ErrorResult result) {
+                        Log.e(TAG, "Coil Error: " + result.getThrowable().getMessage(), result.getThrowable());
+                        runOnUiThread(() -> Toast.makeText(MainActivity.this, "Download failed", Toast.LENGTH_SHORT).show());
+                    }
+                })
+                .target(new Target() {
+                    @Override
+                    public void onStart(Drawable placeholder) {}
+
+                    @Override
+                    public void onError(Drawable error) {}
+
+                    @Override
+                    public void onSuccess(@NonNull Drawable result) {
+                        Log.d(TAG, "Image loaded successfully");
+                        Bitmap bitmap = drawableToBitmap(result);
+                        
+                        // 1. Save to Downloads
+                        saveBitmapToDownloads(bitmap, "notif_image_" + System.currentTimeMillis() + ".png");
+                        
+                        // 2. Show Notification
+                        showNotification(bitmap);
+                    }
+                })
+                .build();
+
+        imageLoader.enqueue(request);
+    }
+
+    private void showNotification(Bitmap bitmap) {
+        Log.d(TAG, "showNotification: bitmap width=" + bitmap.getWidth() + ", height=" + bitmap.getHeight());
+
+        RemoteViews customView = new RemoteViews(getPackageName(), R.layout.custom_notification);
+        customView.setImageViewBitmap(R.id.notification_icon, bitmap);
+        customView.setTextViewText(R.id.notification_title, "Image Downloaded");
+        customView.setTextViewText(R.id.notification_text, "Saved to Pictures.");
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_transparent)
+                .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+                .setCustomContentView(customView)
+                .setCustomBigContentView(customView)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setAutoCancel(true);
+
+        NotificationManager notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (notificationManager != null) {
+            Log.d(TAG, "Triggering notification");
+            notificationManager.notify(1, builder.build());
+        } else {
+            Log.e(TAG, "NotificationManager is null");
+        }
+    }
+
+    private void saveBitmapToDownloads(Bitmap bitmap, String filename) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, "image/png");
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES);
+
+                Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri != null) {
+                    try (OutputStream outputStream = getContentResolver().openOutputStream(uri)) {
+                        if (outputStream != null) {
+                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream);
+                        }
+                    }
+                }
+            } else {
+                File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                File file = new File(downloadsDir, filename);
+                try (FileOutputStream out = new FileOutputStream(file)) {
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Images.Media.DATA, file.getAbsolutePath());
+                    getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                }
+            }
+            Log.d(TAG, "Image saved to downloads folder");
+        } catch (Exception e) {
+            Log.e(TAG, "Failed to save image", e);
+        }
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID, "Downloads", NotificationManager.IMPORTANCE_HIGH);
+            channel.setDescription("Image download notifications");
+            channel.enableLights(true);
+            channel.enableVibration(true);
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) {
+                manager.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    private Bitmap drawableToBitmap(Drawable drawable) {
+        int width = drawable.getIntrinsicWidth();
+        int height = drawable.getIntrinsicHeight();
+        int bitmapWidth = (width <= 0) ? 500 : width;
+        int bitmapHeight = (height <= 0) ? 500 : height;
+        
+        Bitmap bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        drawable.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
+        drawable.draw(canvas);
+        return bitmap;
+    }
+}
